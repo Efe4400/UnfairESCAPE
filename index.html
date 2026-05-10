@@ -1,0 +1,452 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unfair Escape | Global Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { margin: 0; background: #0a1a0a; overflow: hidden; font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; cursor: crosshair; }
+        canvas { display: block; background: linear-gradient(to bottom, #050510, #111, #000); margin: 0; }
+        .ui-layer { position: absolute; top: 20px; left: 0; width: 100%; pointer-events: none; display: flex; justify-content: center; z-index: 50; }
+        .stat { background: rgba(20, 40, 20, 0.8); padding: 10px 20px; border-radius: 8px; border: 1px solid #2d5a27; backdrop-filter: blur(5px); }
+        .death-counter { color: #ff6666; font-weight: bold; font-size: 24px; }
+        
+        #message { position: absolute; top: 40%; left: 50%; transform: translate(-50%, -50%); color: #fff; font-size: 36px; font-weight: 900; display: none; text-shadow: 0 0 20px #f00; text-align: center; z-index: 100; pointer-events: none; background: rgba(0,0,0,0.95); padding: 40px 60px; border-radius: 15px; border: 5px solid #f00; min-width: 500px; }
+        #sub-message { font-size: 18px; color: #aaa; margin-top: 15px; font-weight: 400; }
+
+        #intro-overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0, 0, 0, 0.9);
+            display: flex; flex-direction: column; align-items: center; justify-content: center;
+            z-index: 200; text-align: center; color: white; padding: 20px;
+        }
+        .intro-card {
+            background: rgba(20, 30, 20, 0.95);
+            border: 2px solid #2d5a27;
+            padding: 40px; border-radius: 20px;
+            max-width: 600px; box-shadow: 0 0 50px rgba(0, 255, 136, 0.1);
+        }
+        .intro-title { font-size: 2.5rem; color: #00ff88; margin-bottom: 20px; font-weight: 900; letter-spacing: -1px; }
+        .intro-text { font-size: 1.2rem; line-height: 1.6; color: #ccc; margin-bottom: 30px; font-style: italic; }
+        .controls { display: flex; justify-content: center; gap: 30px; margin-bottom: 30px; background: rgba(255,255,255,0.05); padding: 20px; border-radius: 15px; }
+        .control-item { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+        .key-box { background: #333; border: 2px solid #555; padding: 5px 12px; border-radius: 6px; font-family: monospace; font-weight: bold; color: #00ff88; }
+        
+        #play-btn {
+            background: #00ff88; color: #000;
+            padding: 15px 60px; font-size: 1.5rem; font-weight: bold;
+            border: none; border-radius: 50px; cursor: pointer;
+            transition: all 0.3s; box-shadow: 0 0 20px rgba(0, 255, 136, 0.4);
+        }
+        #play-btn:hover { transform: scale(1.1); background: #fff; box-shadow: 0 0 30px #00ff88; }
+    </style>
+</head>
+<body>
+
+    <div id="intro-overlay">
+        <div class="intro-card">
+            <h1 class="intro-title">UNFAIR ESCAPE</h1>
+            <p class="intro-text">
+                "This game can break you. You will understand why I gave this info as you play."
+            </p>
+            <div class="controls">
+                <div class="control-item">
+                    <div class="flex gap-1">
+                        <span class="key-box">W</span>
+                        <span class="key-box">A</span>
+                        <span class="key-box">S</span>
+                        <span class="key-box">D</span>
+                    </div>
+                    <span class="text-xs uppercase text-gray-500">Move</span>
+                </div>
+                <div class="control-item">
+                    <span class="key-box">↑ ← ↓ →</span>
+                    <span class="text-xs uppercase text-gray-500">Alt Keys</span>
+                </div>
+                <div class="control-item">
+                    <span class="text-white font-bold">Goal:</span>
+                    <span class="text-[#ffd700] text-sm">Reach the End</span>
+                </div>
+            </div>
+            <button id="play-btn">PLAY</button>
+        </div>
+    </div>
+
+    <div class="ui-layer">
+        <div class="stat death-counter">DEATH (STUPIDITY) COUNT: <span id="deaths">0</span></div>
+    </div>
+
+    <div id="message">
+        <div id="msg-text"></div>
+        <div id="sub-message"></div>
+    </div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const deathEl = document.getElementById('deaths');
+        const msgEl = document.getElementById('message');
+        const msgText = document.getElementById('msg-text');
+        const subText = document.getElementById('sub-message');
+        const introOverlay = document.getElementById('intro-overlay');
+        const playBtn = document.getElementById('play-btn');
+
+        let gameStarted = false;
+        let lastTime = 0;
+
+        function resize() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+        }
+        window.onresize = resize;
+        resize();
+
+        const TARGET_FPS = 60;
+        const GRAVITY = 0.46; 
+        const JUMP_FORCE = -12.0; 
+        const FRICTION = 0.83; 
+        const ACCELERATION = 0.78; 
+
+        let deaths = 0;
+        let cameraX = 0;
+        let cameraY = 0;
+        let isDead = false;
+        let isLocked = false;
+        let choiceOffered = false;
+
+        let player = {
+            x: 200, y: 300, w: 32, h: 32,
+            vx: 0, vy: 0, grounded: false,
+            color: '#00ff88',
+            facing: 1,
+            startX: 200, startY: 300
+        };
+
+        // İngilizce Ölüm Mesajları
+        const deathMessages = [
+            "How did you die there?", "Are you kidding me?", "Are you playing with eyes closed?",
+            "Seriously? Right here?", "Searching for signs of intelligence...",
+            "A bot could play better."
+        ];
+
+        let keys = {};
+        let worldObjects = [];
+        let bullets = [];
+
+        function createWorld() {
+            worldObjects = [];
+            bullets = [];
+            choiceOffered = false;
+
+            addPlatform(100, 500, 400, 250, '#2d4a27');
+            addMovingPlatform(550, 480, 100, 20, 150, 'horizontal', 0);
+            addFake(750, 420, 80, 20); 
+            addFallingSpike(770, -600, 14); 
+
+            addPlatform(900, 450, 150, 40, '#2d4a27');
+            addHiddenBlock(1000, 150, 80, 30); 
+            addFake(1150, 420, 80, 20);
+            addMovingPlatform(1250, 400, 80, 15, 120, 'vertical', Math.PI);
+            addFallingSpike(1290, -500, 12);
+
+            addPlatform(1450, 400, 150, 40, '#2d4a27');
+            addFake(1650, 380, 60, 20); 
+            addMovingPlatform(1850, 420, 120, 20, 200, 'horizontal', Math.PI / 2);
+            addCrumblingPlatform(2200, 420, 120, 20);
+
+            addPlatform(2500, 450, 850, 50, '#2d4a27'); 
+            addHiddenBlock(2850, 310, 100, 30);
+            addFallingSpike(3100, -400, 10); 
+
+            addMovingPlatform(3500, 450, 150, 25, 150, 'horizontal'); 
+            addTurret(3900, 390); 
+            addMovingPlatform(4050, 450, 120, 20, 150, 'horizontal', 0);
+
+            addPlatform(4350, 430, 120, 25, '#2d4a27'); 
+            addFallingSpike(4400, -600, 18); 
+            addPlatform(4650, 450, 150, 20, '#2d4a27');
+            addPlatform(4950, 500, 400, 50, '#2d4a27');
+            
+            addGoal(5150, 450, true); 
+
+            // UPPER FLOOR
+            addPlatform(5150, 350, 60, 15, '#4361ee', true); 
+            addMovingPlatform(5300, 280, 70, 15, 250, 'vertical', 0, true); 
+            addPlatform(5100, 50, 80, 15, '#4361ee', true);
+            addHiddenBlock(4950, 150, 40, 20); 
+            addMovingPlatform(4850, 0, 70, 15, 120, 'horizontal', Math.PI, true); 
+            addCrumblingPlatform(4650, 20, 80, 15, true); 
+            addLazer(4550, -100, 10, 1500, 800, 1200, true); 
+            addMovingPlatform(4400, -50, 80, 15, 150, 'horizontal', 0, true); 
+            addPlatform(4250, -150, 80, 15, '#4361ee', true);
+            addTurret(4250, -210, true); 
+            addMovingPlatform(4550, -250, 60, 15, 80, 'vertical', 0, true); 
+            addPlatform(4750, -320, 80, 15, '#4361ee', true); 
+            addHiddenBlock(4900, -350, 30, 15); 
+            addMovingPlatform(5050, -400, 80, 15, 180, 'horizontal', Math.PI, true);
+            addLazer(5250, -600, 10, 300, 600, 600, true);
+            addLazer(5350, -600, 10, 300, 600, 600, true); 
+            addPlatform(5450, -450, 40, 12, '#ff0055', true); 
+            addPlatform(5550, -520, 100, 15, '#4361ee', true);
+            addPlatform(5800, -620, 400, 15, '#2d4a27', true);
+
+            addMovingPlatform(6250, -780, 250, 25, 100, 'vertical', 0, true);
+            addFake(5850, -840, 150, 20); 
+            addPlatform(5950, -840, 40, 20, '#4361ee', true); 
+            addFake(5500, -910, 200, 20); 
+            addPlatform(5650, -910, 30, 20, '#4361ee', true); 
+            addPlatform(5150, -980, 300, 25, '#4361ee', true);
+            addFallingSpike(5250, -1500, 22); 
+            addPlatform(4800, -1050, 200, 25, '#4361ee', true);
+            addMovingPlatform(4000, -1140, 600, 25, 250, 'horizontal', 0, true);
+            addPlatform(3500, -1220, 300, 20, '#ff0055', true); 
+            addFallingSpike(3600, -1800, 20); 
+            addPlatform(3000, -1300, 300, 20, '#ff0055', true);
+            addHiddenBlock(3150, -1450, 100, 20);
+            addPlatform(2500, -1380, 300, 20, '#ff0055', true);
+            addPlatform(1800, -1470, 500, 30, '#4361ee', true);
+            addTurret(1800, -1530, true);
+            addMovingPlatform(950, -1570, 600, 30, 200, 'horizontal', Math.PI, true);
+            addPlatform(500, -1670, 350, 25, '#4361ee', true); 
+            addFallingSpike(600, -2200, 15);
+            addPlatform(50, -1770, 350, 25, '#4361ee', true);
+
+            addMovingPlatform(-450, -2050, 350, 35, 400, 'vertical', 0, true);
+            addPlatform(-100, -2500, 3000, 120, '#2d4a27', true); 
+            addPlatform(800, -2600, 300, 50, '#ffd700', true); 
+            addFake(1100, -2600, 500, 50); 
+            addFallingSpike(1350, -3400, 28); 
+            addGoal(1500, -2700, false, true);                    
+            addSpike(-10000, 8000, 200000, 100); 
+        }
+
+        function addPlatform(x, y, w, h, c, hidden = false) { worldObjects.push({x, y, w, h, color: c, type: 'floor', hidden}); }
+        function addFake(x, y, w, h) { worldObjects.push({x, y, w, h, type: 'fake', active: true, color: '#4a332a'}); }
+        function addSpike(x, y, w, h) { worldObjects.push({x, y, w, h, type: 'spike'}); }
+        function addLazer(x, y, w, h, onTime = 2000, offTime = 2000, hidden = false) { 
+            worldObjects.push({ x, y, w, h, type: 'lazer', hidden, onTime, offTime, lastToggle: Date.now(), isActive: true }); 
+        }
+        function addMovingPlatform(x, y, w, h, range, dir, offset = 0, hidden = false) { worldObjects.push({x, y, w, h, originX: x, originY: y, range, dir, type: 'moving', time: offset, hidden}); }
+        function addTurret(x, y, hidden = false) { worldObjects.push({x, y, w: 60, h: 60, type: 'turret', lastShot: 0, hidden}); }
+        function addGoal(x, y, isFake = false, hidden = false) { worldObjects.push({x, y, w: 80, h: 80, type: 'goal', isFake, hidden}); }
+        function addHiddenBlock(x, y, w, h) { worldObjects.push({x, y, w, h, type: 'hidden', active: false}); }
+        function addFallingSpike(x, y, speed = 8) { worldObjects.push({x, y, w: 40, h: 40, type: 'fallingSpike', triggered: false, vy: 0, startY: y, speed}); }
+        function addCrumblingPlatform(x, y, w, h, hidden = false) { worldObjects.push({x, y, w: 160, h: 20, type: 'crumbling', active: true, timer: null, alpha: 1, hidden}); }
+
+        function update(dt) {
+            if (!gameStarted || isDead || isLocked) return;
+            const step = dt * TARGET_FPS;
+
+            if (keys['ArrowRight'] || keys['d']) {
+                player.vx += ACCELERATION * step;
+                player.facing = 1;
+            } else if (keys['ArrowLeft'] || keys['a']) {
+                player.vx -= ACCELERATION * step;
+                player.facing = -1;
+            }
+            
+            player.vx *= Math.pow(FRICTION, step); 
+            player.vy += GRAVITY * step;
+            player.x += player.vx * step; 
+            player.y += player.vy * step;
+
+            cameraX += (player.x - canvas.width / 3 - cameraX) * 0.12 * step;
+            cameraY += (player.y - canvas.height / 2 - cameraY) * 0.08 * step;
+            player.grounded = false;
+
+            worldObjects.forEach(obj => {
+                if (obj.hidden && !choiceOffered) return;
+                
+                if (obj.type === 'lazer') {
+                    let now = Date.now();
+                    if (obj.isActive && now - obj.lastToggle > obj.onTime) { obj.isActive = false; obj.lastToggle = now; }
+                    else if (!obj.isActive && now - obj.lastToggle > obj.offTime) { obj.isActive = true; obj.lastToggle = now; }
+                    if (obj.isActive && rectIntersect(player, obj)) die();
+                }
+
+                if (obj.type === 'moving') {
+                    obj.time += 0.016 * step; 
+                    let movement = Math.sin(obj.time) * obj.range;
+                    let oldX = obj.x, oldY = obj.y;
+                    if (obj.dir === 'horizontal') obj.x = obj.originX + movement; else obj.y = obj.originY + movement;
+                    if (isOnPlatform(player, obj)) {
+                        if (obj.dir === 'horizontal') player.x += (obj.x - oldX); else player.y += (obj.y - oldY);
+                        player.y = obj.y - player.h; player.vy = 0; player.grounded = true;
+                    }
+                }
+
+                if (obj.type === 'crumbling' && obj.active) {
+                    if (isOnPlatform(player, obj) && obj.timer === null) obj.timer = Date.now();
+                    if (obj.timer !== null) {
+                        let elapsed = Date.now() - obj.timer;
+                        obj.alpha = Math.max(0, 1 - (elapsed / 600)); 
+                        if (elapsed > 600) obj.active = false;
+                    }
+                    if (obj.active) handleSolidCollision(player, obj, step);
+                }
+
+                if (obj.type === 'fallingSpike') {
+                    if (!obj.triggered && 
+                        Math.abs(player.x - (obj.x + obj.w/2)) < 70 && 
+                        player.y > obj.y && player.y < obj.y + 900) {
+                        obj.triggered = true;
+                    }
+                    if (obj.triggered) { 
+                        obj.vy += 0.6 * step; 
+                        obj.y += (obj.vy + obj.speed) * step; 
+                    }
+                    if (rectIntersect(player, obj)) die();
+                }
+
+                if (obj.type === 'hidden') {
+                    if (!obj.active) {
+                        if (player.vy < 0 && player.x + player.w > obj.x && player.x < obj.x + obj.w && player.y < obj.y + obj.h + 5 && player.y > obj.y) {
+                            obj.active = true; player.vy = 2; player.y = obj.y + obj.h + 2;
+                        }
+                    } else handleSolidCollision(player, obj, step);
+                }
+
+                if (obj.type === 'turret') {
+                    handleSolidCollision(player, obj, step);
+                    if (Date.now() - obj.lastShot > 1400 && Math.abs(player.x - obj.x) < 1000) {
+                        bullets.push({x: obj.x, y: obj.y + 15, vx: player.x < obj.x ? -9.5 : 9.5, vy: 0});
+                        obj.lastShot = Date.now();
+                    }
+                }
+
+                if (obj.type === 'floor' || (obj.type === 'fake' && obj.active)) handleSolidCollision(player, obj, step);
+                if (obj.type === 'spike' && rectIntersect(player, obj)) die();
+                if (obj.type === 'goal' && rectIntersect(player, obj)) { if (obj.isFake) triggerSequence(); else win(); }
+            });
+
+            for (let i = bullets.length - 1; i >= 0; i--) {
+                let b = bullets[i]; b.x += b.vx * step;
+                if (rectIntersect(player, {x: b.x, y: b.y, w: 20, h: 10})) die();
+                if (Math.abs(b.x - player.x) > 1600) bullets.splice(i, 1);
+            }
+            if (player.y > 8000) die();
+        }
+
+        function triggerSequence() {
+            if (choiceOffered) return; isLocked = true; player.vx = 0; player.vy = 0;
+            const msg = ["THOUGHT IT WAS THAT EASY?", "WE ARE JUST STARTING!", "RUN TO VICTORY (If you can...)"];
+            let i = 0; msgEl.style.display = 'block';
+            subText.innerText = "Loading...";
+            const next = () => {
+                if (i < msg.length) { msgText.innerText = msg[i++]; setTimeout(next, 1200); }
+                else { msgEl.style.display = 'none'; isLocked = false; choiceOffered = true; }
+            };
+            next();
+        }
+
+        function handleSolidCollision(p, obj, step) {
+            if (rectIntersect(p, obj)) {
+                let prevY = p.y - (p.vy * step);
+                if (p.vy >= 0 && prevY + p.h <= obj.y + 12) {
+                    p.y = obj.y - p.h; p.vy = 0; p.grounded = true;
+                    if (obj.type === 'fake') setTimeout(() => obj.active = false, 100); 
+                } else if (p.vy < 0 && prevY >= obj.y + obj.h - 5) { p.y = obj.y + obj.h; p.vy = 1; }
+                else { if (p.x < obj.x) p.x = obj.x - p.w; else p.x = obj.x + obj.w; p.vx = 0; }
+            }
+        }
+
+        function isOnPlatform(p, obj) { return p.y + p.h <= obj.y + 12 && p.y + p.h >= obj.y - 12 && p.x + p.w > obj.x && p.x < obj.x + obj.w && p.vy >= 0; }
+        function rectIntersect(r1, r2) { return r1.x < r2.x + r2.w && r1.x + r1.w > r2.x && r1.y < r2.y + r2.h && r1.y + r1.h > r2.y; }
+        
+        function die() { 
+            if (isDead) return; isDead = true; 
+            deaths++; deathEl.innerText = deaths; 
+            
+            let waitTime = 2000; 
+            let customMsg = deathMessages[Math.floor(Math.random() * deathMessages.length)];
+            let customSub = "Waiting for respawn...";
+
+            if (deaths % 10 === 0) {
+                customMsg = "I FEEL BAD FOR YOU, INSTANT RESPAWN";
+                waitTime = 500;
+            }
+
+            msgText.innerText = customMsg;
+            subText.innerText = customSub;
+            msgEl.style.display = 'block';
+            
+            setTimeout(() => { 
+                msgEl.style.display = 'none'; 
+                respawn(); 
+            }, waitTime); 
+        }
+
+        function respawn() {
+            player.x = player.startX; player.y = player.startY; player.vx = 0; player.vy = 0; isDead = false; 
+            worldObjects.forEach(o => { 
+                if(o.type === 'fake') o.active = true; if(o.type === 'hidden') o.active = false;
+                if(o.type === 'fallingSpike') { o.triggered = false; o.y = o.startY; o.vy = 0; }
+                if(o.type === 'crumbling') { o.active = true; o.timer = null; o.alpha = 1; }
+                if(o.type === 'lazer') { o.isActive = true; o.lastToggle = Date.now(); }
+            });
+            bullets = [];
+        }
+
+        function win() { isLocked = true; msgText.innerText = "FINALLY FINISHED..."; subText.innerText = "now go touch some grass"; msgEl.style.display = 'block'; setTimeout(() => location.reload(), 15000); }
+
+        function drawPlayer() {
+            if (isDead) return;
+            ctx.fillStyle = player.color;
+            ctx.fillRect(player.x, player.y, player.w, player.h);
+            ctx.fillStyle = "white";
+            let eyeOffsetX = player.facing === 1 ? 16 : 4;
+            ctx.fillRect(player.x + eyeOffsetX, player.y + 8, 6, 6); 
+            ctx.fillRect(player.x + eyeOffsetX + 8, player.y + 8, 6, 6); 
+            ctx.fillStyle = "black";
+            let pupilOffsetX = player.facing === 1 ? 2 : 0;
+            ctx.fillRect(player.x + eyeOffsetX + pupilOffsetX + 1, player.y + 10, 3, 3);
+            ctx.fillRect(player.x + eyeOffsetX + pupilOffsetX + 9, player.y + 10, 3, 3);
+        }
+
+        function loop(timestamp) {
+            const dt = (timestamp - lastTime) / 1000;
+            lastTime = timestamp;
+
+            ctx.clearRect(0, 0, canvas.width, canvas.height); 
+            ctx.save(); ctx.translate(-cameraX, -cameraY);
+            
+            worldObjects.forEach(obj => {
+                if (obj.hidden && !choiceOffered) return;
+                if (obj.type === 'floor' || obj.type === 'fake' || obj.type === 'moving' || obj.type === 'crumbling' || (obj.type === 'hidden' && obj.active) || obj.type === 'goal') {
+                    if ((obj.type === 'fake' || obj.type === 'crumbling') && !obj.active) return;
+                    ctx.globalAlpha = obj.alpha !== undefined ? obj.alpha : 1;
+                    ctx.fillStyle = obj.type === 'goal' ? '#ffd166' : (obj.type === 'moving' ? '#4cc9f0' : (obj.type === 'crumbling' ? '#f72585' : (obj.color || '#2d4a27')));
+                    ctx.fillRect(obj.x, obj.y, obj.w, obj.h); 
+                    if (obj.type === 'goal') {
+                        ctx.fillStyle = "#000"; ctx.font = "bold 20px sans-serif"; ctx.textAlign = "center"; ctx.textBaseline = "middle";
+                        ctx.fillText("FINISH", obj.x + obj.w/2, obj.y + obj.h/2);
+                    }
+                    ctx.globalAlpha = 1;
+                } else if (obj.type === 'spike' || obj.type === 'fallingSpike') {
+                    ctx.fillStyle = '#ff4d4d';
+                    for(let i=0; i<obj.w; i+=20) { ctx.beginPath(); ctx.moveTo(obj.x + i, obj.y + obj.h); ctx.lineTo(obj.x + i + 10, obj.y); ctx.lineTo(obj.x + i + 20, obj.y + obj.h); ctx.fill(); }
+                } else if (obj.type === 'lazer') {
+                    if (obj.isActive) { ctx.fillStyle = 'rgba(255, 0, 0, 0.8)'; ctx.fillRect(obj.x + obj.w/2 - 2, obj.y, 4, obj.h); }
+                    else { ctx.fillStyle = 'rgba(255, 0, 0, 0.1)'; ctx.fillRect(obj.x, obj.y, obj.w, obj.h); }
+                } else if (obj.type === 'turret') { ctx.fillStyle = '#333'; ctx.fillRect(obj.x, obj.y, obj.w, obj.h); }
+            });
+            
+            ctx.fillStyle = '#f00'; bullets.forEach(b => ctx.fillRect(b.x, b.y, 20, 10));
+            drawPlayer();
+            
+            ctx.restore(); 
+            if (gameStarted) update(Math.min(dt, 0.1));
+            requestAnimationFrame(loop);
+        }
+
+        playBtn.onclick = () => { introOverlay.style.display = 'none'; lastTime = performance.now(); gameStarted = true; };
+        window.onkeydown = (e) => { if (!gameStarted) return; if ((e.key === 'w' || e.key === 'ArrowUp' || e.key === ' ') && player.grounded) player.vy = JUMP_FORCE; keys[e.key] = true; };
+        window.onkeyup = (e) => keys[e.key] = false;
+
+        createWorld(); 
+        requestAnimationFrame(loop);
+    </script>
+</body>
+</html>
